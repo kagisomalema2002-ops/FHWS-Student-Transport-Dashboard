@@ -1,0 +1,856 @@
+
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+
+st.set_page_config(
+    page_title="CPUT FHWS Student Transport Dashboard",
+    page_icon="🚌",
+    layout="wide"
+)
+
+@st.cache_data
+def load_data():
+    datasets = pd.read_excel(
+        "FHWS_Student_Transport_Dashboard_Data.xlsx",
+        sheet_name=None
+    )
+
+    for df in datasets.values():
+        for column in df.columns:
+            if column == "Date":
+                df[column] = df[column].astype("string")
+
+    return datasets
+
+data = load_data()
+
+
+# DASHBOARD DESIGN
+
+st.markdown("""
+<style>
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 2rem;
+        max-width: 1500px;
+    }
+
+    h1 {
+        color: #174A67;
+        font-weight: 750;
+        padding-bottom: 0.5rem;
+    }
+
+    h2, h3 {
+        color: #245B75;
+    }
+
+    [data-testid="stSidebar"] {
+        background-color: #EDF3F7;
+    }
+
+    [data-testid="stMetric"] {
+        background-color: #F3F7FA;
+        border: 1px solid #DCE6ED;
+        border-radius: 12px;
+        padding: 15px;
+    }
+
+    [data-testid="stMetricLabel"] {
+        font-weight: 600;
+    }
+
+    [data-testid="stMetricValue"] {
+        color: #174A67;
+    }
+
+    [data-testid="stDataFrame"] {
+        border-radius: 10px;
+        overflow: hidden;
+    }
+
+    div.stButton > button,
+    div.stDownloadButton > button {
+        border-radius: 8px;
+        font-weight: 600;
+    }
+
+    @media (max-width: 768px) {
+        .block-container {
+            padding-left: 1rem;
+            padding-right: 1rem;
+        }
+    }
+</style>
+""", unsafe_allow_html=True)
+
+
+st.title("CPUT FHWS Student Transport Dashboard")
+st.caption("Faculty of Health and Wellness Sciences | 2024–2025")
+
+st.sidebar.header("Dashboard Navigation")
+
+page = st.sidebar.radio(
+    "Select a section",
+    [
+        "Overview",
+        "2024 Booking Analysis",
+        "2025 Transport Planning",
+        "Routes and Schedules",
+        "Coordination Opportunities",
+        "Project Findings",
+        "Data Explorer"
+    ]
+)
+
+st.sidebar.divider()
+st.sidebar.info(
+    "2024 contains recorded bookings and inferred schedule entries. "
+    "2025 contains weekly planning records and DEMS location-shift records. "
+    "These are not directly comparable measures of actual transport activity."
+)
+
+if page == "Overview":
+    st.header("Project Overview")
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("2024 Booking Records", len(data["2024 Bookings"]))
+    col2.metric("2025 Weekly Planning Records", len(data["2025 Weekly Planning"]))
+    col3.metric("Documented Findings", len(data["Project Findings"]))
+
+    st.subheader("Available Analysis Datasets")
+
+    dataset_summary = pd.DataFrame([
+        {
+            "Dataset": name,
+            "Records": len(df),
+            "Columns": len(df.columns)
+        }
+        for name, df in data.items()
+    ])
+
+    st.dataframe(dataset_summary, width="stretch", hide_index=True)
+
+elif page == "2024 Booking Analysis":
+    st.header("2024 Booking Analysis")
+
+    bookings = data["2024 Bookings"].copy()
+
+    st.info(
+        "Financial values represent recorded booking costs, not verified payments. "
+        "Corrected booking units and inferred department labels require verification."
+    )
+
+    departments = sorted(bookings["Department_Clean"].dropna().unique())
+
+    selected_departments = st.multiselect(
+        "Select Department",
+        departments,
+        default=departments
+    )
+
+    filtered = bookings[
+        bookings["Department_Clean"].isin(selected_departments)
+    ].copy()
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Booking Records", f"{len(filtered):,}")
+
+    col2.metric(
+        "Recorded Booking Costs",
+        f"R {filtered['Total costs'].sum():,.2f}"
+    )
+
+    col3.metric(
+        "Corrected Booking Units",
+        f"{filtered['Units_Clean'].sum():,.0f}"
+    )
+
+    st.divider()
+
+    department_summary = (
+        filtered.groupby("Department_Clean", as_index=False)
+        .agg(
+            Booking_Records=("Department_Clean", "size"),
+            Recorded_Cost=("Total costs", "sum"),
+            Corrected_Units=("Units_Clean", "sum")
+        )
+    )
+
+    left, right = st.columns(2)
+
+    with left:
+        st.subheader("Recorded Booking Costs by Department")
+
+        fig_cost = px.bar(
+            department_summary,
+            x="Department_Clean",
+            y="Recorded_Cost",
+            color="Department_Clean",
+            labels={
+                "Department_Clean": "Department",
+                "Recorded_Cost": "Recorded Booking Cost (R)"
+            }
+        )
+
+        fig_cost.update_layout(showlegend=False)
+        st.plotly_chart(fig_cost, width="stretch")
+
+    with right:
+        st.subheader("Booking Records by Department")
+
+        fig_bookings = px.bar(
+            department_summary,
+            x="Department_Clean",
+            y="Booking_Records",
+            color="Department_Clean",
+            labels={
+                "Department_Clean": "Department",
+                "Booking_Records": "Booking Records"
+            }
+        )
+
+        fig_bookings.update_layout(showlegend=False)
+        st.plotly_chart(fig_bookings, width="stretch")
+
+    st.subheader("Department Summary")
+    st.dataframe(
+        department_summary,
+        width="stretch",
+        hide_index=True
+    )
+
+    st.subheader("Search Booking Records")
+
+    search_text = st.text_input(
+        "Search by route, department or booking reference"
+    )
+
+    if search_text:
+        search_columns = [
+            "route", "Department_Clean", "TSQT number"
+        ]
+
+        search_mask = (
+            filtered[search_columns]
+            .astype(str)
+            .apply(
+                lambda col: col.str.contains(
+                    search_text,
+                    case=False,
+                    regex=False,
+                    na=False
+                )
+            )
+            .any(axis=1)
+        )
+
+        filtered = filtered[search_mask]
+
+    st.dataframe(
+        filtered,
+        width="stretch",
+        hide_index=True
+    )
+
+    st.download_button(
+        "Download Filtered Bookings",
+        filtered.to_csv(index=False).encode("utf-8-sig"),
+        file_name="FHWS_2024_Filtered_Bookings.csv",
+        mime="text/csv"
+    )
+
+elif page == "2025 Transport Planning":
+    st.header("2025 Transport Planning")
+
+    planning = data["2025 Weekly Planning"].copy()
+
+    st.info(
+        "Figures represent weekly planning entries, not unique students, "
+        "actual passenger counts or confirmed completed trips."
+    )
+
+    departments = sorted(planning["Department"].dropna().unique())
+    weeks = sorted(planning["Week_Number"].dropna().unique())
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        selected_departments = st.multiselect(
+            "Select Department",
+            departments,
+            default=departments,
+            key="planning_department"
+        )
+
+    with col2:
+        selected_weeks = st.multiselect(
+            "Select Week",
+            weeks,
+            default=weeks,
+            key="planning_week"
+        )
+
+    filtered = planning[
+        planning["Department"].isin(selected_departments)
+        & planning["Week_Number"].isin(selected_weeks)
+    ].copy()
+
+    listed_students = filtered["Students_Clean"].sum()
+    listed_seats = filtered["Bus_Capacity"].sum()
+    available_seats = filtered["Available_Seats"].sum()
+
+    c1, c2, c3, c4 = st.columns(4)
+
+    c1.metric("Planning Records", len(filtered))
+    c2.metric("Listed Student Entries", f"{listed_students:,.0f}")
+    c3.metric("Summed Listed Seats", f"{listed_seats:,.0f}")
+    c4.metric("Unallocated Seat Entries", f"{available_seats:,.0f}")
+
+    st.caption(
+        "Seat totals are summed across planning records. "
+        "They do not represent distinct vehicles or verified daily availability."
+    )
+
+    department_summary = (
+        filtered.groupby("Department", as_index=False)
+        .agg(
+            Planning_Records=("Department", "size"),
+            Listed_Students=("Students_Clean", "sum"),
+            Listed_Seats=("Bus_Capacity", "sum"),
+            Unallocated_Seats=("Available_Seats", "sum")
+        )
+    )
+
+    if not department_summary.empty:
+        department_summary["Utilisation_Pct"] = (
+            100 * department_summary["Listed_Students"]
+            / department_summary["Listed_Seats"]
+        ).round(2)
+
+        left, right = st.columns(2)
+
+        with left:
+            st.subheader("Listed Student Entries by Department")
+
+            fig_students = px.bar(
+                department_summary,
+                x="Department",
+                y="Listed_Students",
+                color="Department",
+                labels={"Listed_Students": "Listed Student Entries"}
+            )
+
+            fig_students.update_layout(showlegend=False)
+            st.plotly_chart(fig_students, width="stretch")
+
+        with right:
+            st.subheader("Listed Capacity Utilisation")
+
+            fig_utilisation = px.bar(
+                department_summary,
+                x="Department",
+                y="Utilisation_Pct",
+                color="Department",
+                labels={"Utilisation_Pct": "Listed Utilisation (%)"}
+            )
+
+            fig_utilisation.update_layout(showlegend=False)
+            st.plotly_chart(fig_utilisation, width="stretch")
+
+        st.subheader("Department Planning Summary")
+        st.dataframe(
+            department_summary,
+            width="stretch",
+            hide_index=True
+        )
+
+        st.subheader("Weekly Student Demand")
+
+        weekly_summary = (
+            filtered.groupby(
+                ["Week_Number", "Department"],
+                as_index=False
+            )
+            .agg(Listed_Students=("Students_Clean", "sum"))
+        )
+
+        weekly_summary["Week_Label"] = (
+            "Week " + weekly_summary["Week_Number"].astype(str)
+        )
+
+        fig_weekly = px.bar(
+            weekly_summary,
+            x="Week_Label",
+            y="Listed_Students",
+            color="Department",
+            barmode="group",
+            labels={
+                "Week_Label": "Planning Week",
+                "Listed_Students": "Listed Student Entries"
+            }
+        )
+
+        st.plotly_chart(fig_weekly, width="stretch")
+
+    st.subheader("Weekly Planning Records")
+
+    st.dataframe(
+        filtered,
+        width="stretch",
+        hide_index=True
+    )
+
+    st.download_button(
+        "Download Filtered Planning Records",
+        filtered.to_csv(index=False).encode("utf-8-sig"),
+        file_name="FHWS_2025_Filtered_Planning.csv",
+        mime="text/csv"
+    )
+
+    st.caption(
+        "DEMS records use a different reporting structure and will "
+        "be presented separately in the coordination and route analysis."
+    )
+
+elif page == "Routes and Schedules":
+    st.header("Routes and Schedules")
+
+    selected_year = st.radio(
+        "Select Reporting Year",
+        ["2024", "2025"],
+        horizontal=True
+    )
+
+    if selected_year == "2024":
+
+        st.info(
+            "The 2024 schedule contains inferred date-level entries "
+            "derived from booking records. These are not confirmed trips."
+        )
+
+        routes = data["2024 Proposed Schedule"].copy()
+
+        departments = sorted(
+            routes["Department_Clean"].dropna().unique()
+        )
+
+        selected_departments = st.multiselect(
+            "Select Department",
+            departments,
+            default=departments,
+            key="routes_2024_department"
+        )
+
+        search_route = st.text_input(
+            "Search Destination or Route",
+            key="routes_2024_search"
+        )
+
+        filtered = routes[
+            routes["Department_Clean"].isin(selected_departments)
+        ].copy()
+
+        if search_route:
+            filtered = filtered[
+                filtered["route"].astype(str).str.contains(
+                    search_route,
+                    case=False,
+                    regex=False,
+                    na=False
+                )
+            ]
+
+        c1, c2 = st.columns(2)
+
+        c1.metric("Proposed Schedule Entries", len(filtered))
+        c2.metric(
+            "Departments Represented",
+            filtered["Department_Clean"].nunique()
+        )
+
+        st.subheader("Most Frequently Listed Routes")
+
+        route_summary = (
+            filtered.groupby("route", dropna=False)
+            .size()
+            .reset_index(name="Proposed_Entries")
+            .sort_values("Proposed_Entries", ascending=False)
+            .head(15)
+        )
+
+        if not route_summary.empty:
+
+            fig_routes = px.bar(
+                route_summary,
+                x="Proposed_Entries",
+                y="route",
+                orientation="h",
+                labels={
+                    "Proposed_Entries": "Proposed Date-Level Entries",
+                    "route": "Route"
+                }
+            )
+
+            fig_routes.update_layout(
+                yaxis={"categoryorder": "total ascending"}
+            )
+
+            st.plotly_chart(fig_routes, width="stretch")
+
+        st.subheader("2024 Proposed Schedule Records")
+
+        st.dataframe(
+            filtered,
+            width="stretch",
+            hide_index=True
+        )
+
+    else:
+
+        st.info(
+            "The 2025 data represents weekly planning records. "
+            "Trip frequencies are planned values, not confirmed completed trips."
+        )
+
+        routes = data["2025 Weekly Planning"].copy()
+
+        departments = sorted(routes["Department"].dropna().unique())
+        weeks = sorted(routes["Week_Number"].dropna().unique())
+
+        c1, c2 = st.columns(2)
+
+        with c1:
+            selected_departments = st.multiselect(
+                "Select Department",
+                departments,
+                default=departments,
+                key="routes_2025_department"
+            )
+
+        with c2:
+            selected_weeks = st.multiselect(
+                "Select Week",
+                weeks,
+                default=weeks,
+                key="routes_2025_week"
+            )
+
+        search_route = st.text_input(
+            "Search Destination or Route",
+            key="routes_2025_search"
+        )
+
+        filtered = routes[
+            routes["Department"].isin(selected_departments)
+            & routes["Week_Number"].isin(selected_weeks)
+        ].copy()
+
+        if search_route:
+            filtered = filtered[
+                filtered["Route"].astype(str).str.contains(
+                    search_route,
+                    case=False,
+                    regex=False,
+                    na=False
+                )
+            ]
+
+        c1, c2, c3 = st.columns(3)
+
+        c1.metric("Planning Records", len(filtered))
+        c2.metric(
+            "Listed Student Entries",
+            f"{filtered['Students_Clean'].sum():,.0f}"
+        )
+        c3.metric(
+            "Summed Weekly Trip Frequencies",
+            f"{filtered['Trips_Clean'].sum():,.0f}"
+        )
+
+        st.subheader("Routes by Listed Student Entries")
+
+        route_summary = (
+            filtered.groupby(
+                ["Department", "Route"],
+                as_index=False
+            )
+            .agg(
+                Listed_Students=("Students_Clean", "sum"),
+                Weekly_Trip_Frequencies=("Trips_Clean", "sum")
+            )
+            .sort_values("Listed_Students", ascending=False)
+        )
+
+        if not route_summary.empty:
+
+            fig_routes = px.bar(
+                route_summary,
+                x="Listed_Students",
+                y="Route",
+                color="Department",
+                orientation="h",
+                labels={
+                    "Listed_Students": "Listed Student Entries"
+                }
+            )
+
+            fig_routes.update_layout(
+                yaxis={"categoryorder": "total ascending"}
+            )
+
+            st.plotly_chart(fig_routes, width="stretch")
+
+        st.subheader("2025 Weekly Route Schedules")
+
+        schedule_columns = [
+            "Department",
+            "Week",
+            "Cluster/Trip",
+            "Route",
+            "Students_Clean",
+            "Trips_Clean",
+            "Bus_Capacity",
+            "Pick-up Time",
+            "Return Time"
+        ]
+
+        st.dataframe(
+            filtered[schedule_columns],
+            width="stretch",
+            hide_index=True
+        )
+
+    st.download_button(
+        "Download Filtered Route Records",
+        filtered.to_csv(index=False).encode("utf-8-sig"),
+        file_name=f"FHWS_{selected_year}_Routes.csv",
+        mime="text/csv"
+    )
+
+elif page == "Coordination Opportunities":
+    st.header("Coordination Opportunities")
+
+    st.warning(
+        "All coordination cases are preliminary. Shared transport feasibility, "
+        "route compatibility, timing, contracts and financial savings "
+        "have not been verified."
+    )
+
+    selected_category = st.selectbox(
+        "Select Coordination Dataset",
+        [
+            "2024 Booking Overlaps",
+            "2025 MITS Coordination",
+            "2025 DEMS Coordination"
+        ]
+    )
+
+    coordination_sources = {
+        "2024 Booking Overlaps": "2024 Coordination",
+        "2025 MITS Coordination": "2025 MITS Coordination",
+        "2025 DEMS Coordination": "2025 DEMS Coordination"
+    }
+
+    selected_data = data[
+        coordination_sources[selected_category]
+    ].copy()
+
+    c1, c2 = st.columns(2)
+
+    c1.metric("Potential Cases", len(selected_data))
+    c2.metric("Available Fields", len(selected_data.columns))
+
+    if selected_category == "2024 Booking Overlaps":
+
+        st.subheader("2024 Potential Booking Overlaps")
+
+        st.info(
+            "These cases represent same-date booking overlaps. "
+            "They are not confirmed duplicate trips or avoidable costs."
+        )
+
+    elif selected_category == "2025 MITS Coordination":
+
+        st.subheader("2025 MITS Capacity-Compatible Cases")
+
+        st.info(
+            "Two weekly Trip 2 and Trip 3 combinations were identified "
+            "as capacity-compatible based on listed student entries. "
+            "Geographical and operational feasibility remains unverified."
+        )
+
+    else:
+
+        st.subheader("2025 DEMS Location-Shift Coordination")
+
+        st.info(
+            "These cases identify multiple locations recorded for "
+            "the same date and shift. The meaning of recorded counts "
+            "and transport-sharing feasibility require confirmation."
+        )
+
+    st.subheader("Coordination Records")
+
+    st.dataframe(
+        selected_data,
+        width="stretch",
+        hide_index=True
+    )
+
+    st.subheader("Operational Verification Checklist")
+
+    verification_items = [
+        "Confirm actual transport dates and attendance",
+        "Verify pickup and return times",
+        "Check route geography and travel duration",
+        "Confirm vehicle capacity and accessibility requirements",
+        "Review contractual and service restrictions",
+        "Verify costs before estimating financial savings"
+    ]
+
+    for item in verification_items:
+        st.checkbox(
+            item,
+            key="coordination_" + item
+        )
+
+    st.caption(
+        "Checklist selections are temporary dashboard inputs "
+        "and do not establish that verification has occurred."
+    )
+
+    st.download_button(
+        "Download Coordination Records",
+        selected_data.to_csv(index=False).encode("utf-8-sig"),
+        file_name=selected_category.replace(" ", "_") + ".csv",
+        mime="text/csv"
+    )
+
+elif page == "Project Findings":
+    st.header("Project Findings and Recommendations")
+
+    findings = data["Project Findings"].copy()
+    findings["Year"] = findings["Year"].astype(str)
+
+    st.info(
+        "Findings are based on the available 2024 and 2025 records. "
+        "Recommendations identify actions requiring further verification."
+    )
+
+    c1, c2, c3 = st.columns(3)
+
+    with c1:
+        selected_years = st.multiselect(
+            "Select Year",
+            sorted(findings["Year"].dropna().unique()),
+            default=sorted(findings["Year"].dropna().unique())
+        )
+
+    with c2:
+        selected_departments = st.multiselect(
+            "Select Department",
+            sorted(findings["Department"].dropna().unique()),
+            default=sorted(findings["Department"].dropna().unique())
+        )
+
+    with c3:
+        selected_statuses = st.multiselect(
+            "Verification Status",
+            sorted(findings["Verification_Status"].dropna().unique()),
+            default=sorted(findings["Verification_Status"].dropna().unique())
+        )
+
+    filtered = findings[
+        findings["Year"].isin(selected_years)
+        & findings["Department"].isin(selected_departments)
+        & findings["Verification_Status"].isin(selected_statuses)
+    ].copy()
+
+    search_text = st.text_input(
+        "Search Findings and Recommendations"
+    )
+
+    if search_text:
+        search_mask = (
+            filtered[["Finding", "Recommendation"]]
+            .astype(str)
+            .apply(
+                lambda col: col.str.contains(
+                    search_text,
+                    case=False,
+                    regex=False,
+                    na=False
+                )
+            )
+            .any(axis=1)
+        )
+
+        filtered = filtered[search_mask]
+
+    c1, c2 = st.columns(2)
+
+    c1.metric("Displayed Findings", len(filtered))
+    c2.metric(
+        "Departments Represented",
+        filtered["Department"].nunique()
+    )
+
+    st.subheader("Findings by Department")
+
+    if not filtered.empty:
+        summary = (
+            filtered.groupby("Department", as_index=False)
+            .size()
+            .rename(columns={"size": "Findings_Count"})
+        )
+
+        fig_findings = px.bar(
+            summary,
+            x="Department",
+            y="Findings_Count",
+            color="Department",
+            labels={"Findings_Count": "Number of Findings"}
+        )
+
+        fig_findings.update_layout(showlegend=False)
+        st.plotly_chart(fig_findings, width="stretch")
+
+    st.subheader("Findings and Recommendations")
+
+    st.dataframe(
+        filtered,
+        width="stretch",
+        hide_index=True
+    )
+
+    st.download_button(
+        "Download Filtered Findings",
+        filtered.to_csv(index=False).encode("utf-8-sig"),
+        file_name="FHWS_Project_Findings.csv",
+        mime="text/csv"
+    )
+
+elif page == "Data Explorer":
+    st.header("Data Explorer")
+
+    selected_dataset = st.selectbox(
+        "Select dataset",
+        list(data.keys())
+    )
+
+    st.dataframe(
+        data[selected_dataset],
+        width="stretch",
+        hide_index=True
+    )
+
+    st.download_button(
+        "Download selected dataset as CSV",
+        data[selected_dataset].to_csv(index=False).encode("utf-8-sig"),
+        file_name=selected_dataset.replace(" ", "_") + ".csv",
+        mime="text/csv"
+    )
