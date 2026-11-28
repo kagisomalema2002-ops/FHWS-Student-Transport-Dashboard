@@ -866,15 +866,30 @@ elif page == "2026 Transport Optimisation":
     opt = load_optimisation()
     k = opt["Performance Indicators"].set_index("Indicator")["Value"]
     a,b,c,d = st.columns(4)
-    a.metric("Projected distance saved", f"{k['Distance Saved (km)']:,.2f} km")
-    b.metric("Driving hours saved", f"{k['Driving Time Saved (hours)']:.2f}")
-    c.metric("Minimum physical fleet", f"{k['Minimum Physical Fleet']:.0f}")
+    a.metric("Projected distance saved", f"{k['Distance Saved (km)']:,.2f} km", f"{k['Distance Reduction (%)']:.2f}% reduction")
+    b.metric("Driving hours saved", f"{k['Driving Time Saved (hours)']:.2f} h", f"{k['Driving Time Reduction (%)']:.2f}% reduction")
+    c.metric("Minimum physical fleet", f"{k['Minimum Physical Fleet']:.0f} vehicles")
     d.metric("Demand coverage", f"{k['Passenger Demand Coverage (%)']:.0f}%")
+    a,b,c,d = st.columns(4)
+    a.metric("Vehicle allocations saved", int(k['Vehicle Allocations Saved']), f"{k['Allocation Reduction (%)']:.2f}% reduction")
+    b.metric("Passenger movements", int(k['Passenger Movements']))
+    c.metric("Scheduling conflicts", int(k['Scheduling Conflicts']))
+    d.metric("Service violations", int(k['Passenger Service Violations']))
     tabs = st.tabs(["Scenario comparison", "Vehicle schedule", "Clinical stops", "Passenger service", "Fleet workload", "Assumptions and data"])
     with tabs[0]:
         scenarios = opt["Scenario Comparison"]
+        st.markdown("**Why the service-aware model is preferred**")
+        st.write("The initial model reduces allocations to 66 but does not meet all passenger service constraints. The final model uses 106 allocations to satisfy the modelled 15-minute additional travel and collection waiting limits while maintaining full demand coverage. The baseline represents separate modelled trips, not observed operations.")
+        colours = {"Original Baseline": "#0066B3", "Initial Optimisation": "#94A3B8", "Service-Aware Optimisation": "#16835B"}
         for metric,label in [("Vehicle_Allocations","Vehicle allocations"),("Distance_km","Distance (km)"),("Driving_Time_hours","Driving hours")]:
-            st.plotly_chart(px.bar(scenarios,x="Scenario",y=metric,color="Scenario",title=label,text_auto=".2f"),use_container_width=True)
+            fig = px.bar(scenarios, x="Scenario", y=metric, color="Scenario", title=label,
+                         text_auto=".0f" if metric == "Vehicle_Allocations" else ".2f",
+                         labels={metric: label}, color_discrete_map=colours,
+                         category_orders={"Scenario": list(colours)})
+            fig.update_layout(showlegend=False, xaxis_title=None)
+            fig.update_traces(textposition="outside", cliponaxis=False)
+            fig.update_yaxes(range=[0, scenarios[metric].max()*1.15])
+            st.plotly_chart(fig, width="stretch")
         st.dataframe(opt["Performance Comparison"],hide_index=True)
         st.caption("The initial model fails service constraints; the service-aware scenario is the recommended planning option.")
     with tabs[1]:
@@ -882,6 +897,15 @@ elif page == "2026 Transport Optimisation":
         vehicles = st.multiselect("Vehicle", sorted(schedule.Assigned_Vehicle.unique()), default=sorted(schedule.Assigned_Vehicle.unique()))
         operations = st.multiselect("Operation", sorted(schedule.Operation.unique()), default=sorted(schedule.Operation.unique()))
         schedule = schedule[schedule.Assigned_Vehicle.isin(vehicles) & schedule.Operation.isin(operations)]
+        dates = pd.to_datetime(schedule.Departure_DateTime).dt.date
+        available_dates = sorted(dates.dropna().unique())
+        selected_dates = st.multiselect("Departure date (optional)", available_dates)
+        if selected_dates:
+            schedule = schedule[dates.isin(selected_dates)]
+        a,b,c = st.columns(3)
+        a.metric("Displayed allocations", len(schedule))
+        b.metric("Passenger movements", int(schedule.Passenger_Demand.sum()))
+        c.metric("Distance", f"{schedule.Distance_km.sum():,.2f} km")
         st.dataframe(schedule,hide_index=True)
         st.download_button("Download filtered vehicle schedule",schedule.to_csv(index=False),"vehicle_schedule.csv","text/csv")
     with tabs[2]:
@@ -897,11 +921,18 @@ elif page == "2026 Transport Optimisation":
         c.metric("Service violations",int(k['Passenger Service Violations']))
         st.caption("Modelled limit: 15 minutes for additional travel and collection waiting.")
         st.dataframe(opt["Service Summary"],hide_index=True)
-        st.dataframe(opt["Passenger Service"],hide_index=True)
+        service = opt["Passenger Service"]
+        selected_sites = st.multiselect("Passenger service sites", sorted(service.Clinical_Site.unique()), default=sorted(service.Clinical_Site.unique()))
+        selected_ops = st.multiselect("Passenger service operation", sorted(service.Operation.unique()), default=sorted(service.Operation.unique()))
+        service = service[service.Clinical_Site.isin(selected_sites) & service.Operation.isin(selected_ops)]
+        st.dataframe(service,hide_index=True)
+        st.download_button("Download filtered passenger service", service.to_csv(index=False), "passenger_service.csv", "text/csv")
     with tabs[4]:
         fleet = opt["Fleet Workload"]
-        for metric in ["Operations","Total_Distance_km","Driving_Time_hours"]:
-            st.plotly_chart(px.bar(fleet,x="Assigned_Vehicle",y=metric,text_auto=".2f"),use_container_width=True)
+        for metric,label in [("Operations","Vehicle allocations"),("Total_Distance_km","Distance (km)"),("Driving_Time_hours","Driving hours")]:
+            fig = px.bar(fleet,x="Assigned_Vehicle",y=metric,title=label,labels={"Assigned_Vehicle":"Vehicle",metric:label},text_auto=".0f" if metric == "Operations" else ".2f")
+            fig.update_traces(marker_color="#0066B3")
+            st.plotly_chart(fig,width="stretch")
         st.dataframe(fleet,hide_index=True)
         st.caption("Minimum fleet for the selected fixed schedule; workload balancing was not an optimisation objective.")
     with tabs[5]:
