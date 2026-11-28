@@ -45,23 +45,55 @@ k = opt["Performance Indicators"].set_index("Indicator")["Value"]
 NODE_COORDS = [(-33.931838,18.6421452),(-33.9136613,18.6143021),(-34.0502418,18.6753814),(-33.9542466,18.4879348),(-33.9497748,18.4743603),(-33.9411697,18.4626165),(-33.9051098,18.4163086),(-33.9493346,18.5818222)]
 NODE_NAMES = list(opt["Distance Matrix km"].columns[1:])
 
+@st.cache_data(ttl=86400, show_spinner=False)
+def road_geometry(nodes):
+    # Only public institutional coordinates are sent, never passenger or schedule records.
+    from urllib.request import urlopen
+    coords = ";".join(f"{NODE_COORDS[i][1]},{NODE_COORDS[i][0]}" for i in nodes)
+    url = f"https://router.project-osrm.org/route/v1/driving/{coords}?overview=full&geometries=geojson&steps=false"
+    try:
+        with urlopen(url, timeout=8) as response:
+            result = json.load(response)
+        if result.get("code") == "Ok":
+            return result["routes"][0]["geometry"]["coordinates"]
+    except Exception:
+        pass
+    return None
+
+
 def route_map():
     st.subheader("2026 modelled route map")
-    st.caption("Geocoded locations require FHWS confirmation. Lines connect stops in model order, not actual road geometry.")
+    st.caption("Geocoded locations require FHWS confirmation. Road geometry is illustrative, not a GPS record of actual trips.")
     routes = opt["Vehicle Schedule"]
-    vehicle = st.selectbox("Assigned vehicle", sorted(routes.Assigned_Vehicle.unique()), key="map_vehicle")
+    c1, c2 = st.columns(2)
+    vehicle = c1.selectbox("Assigned vehicle", sorted(routes.Assigned_Vehicle.unique()), key="map_vehicle")
     routes = routes[routes.Assigned_Vehicle == vehicle]
-    route = st.selectbox("Route allocation", routes.Route_ID.tolist(), key="map_route")
+    route = c2.selectbox("Route allocation", routes.Route_ID.tolist(), key="map_route")
     r = routes.loc[routes.Route_ID == route].iloc[0]
-    nodes = json.loads(r.Route_Nodes)
+    nodes = tuple(json.loads(r.Route_Nodes))
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Modelled road distance", f"{r.Distance_km:.2f} km")
+    c2.metric("Estimated driving time", f"{r.Driving_Time_min:.1f} min")
+    c3.metric("Passenger movements", int(r.Passenger_Demand))
+    external = st.checkbox("Enable online street map and road routing", value=False, key="map_online", help="Uses external map tiles and sends public campus and hospital coordinates to OSRM. Enable only if FHWS permits external map services.")
+    geometry = road_geometry(nodes) if external else None
+    line = geometry or [[NODE_COORDS[i][1], NODE_COORDS[i][0]] for i in nodes]
+    short = ["CPUT Bellville Campus", "Tygerberg Hospital", "Khayelitsha District Hospital", "Red Cross Children's Hospital", "Mowbray Maternity Hospital", "Groote Schuur Hospital", "New Somerset Hospital", "Bishop Lavis CHC"]
     fig = go.Figure()
-    fig.add_trace(go.Scattermapbox(lat=[x[0] for x in NODE_COORDS], lon=[x[1] for x in NODE_COORDS], text=NODE_NAMES, mode="markers", marker=dict(size=11,color="#64748b"), name="Model locations"))
-    fig.add_trace(go.Scattermapbox(lat=[NODE_COORDS[i][0] for i in nodes],lon=[NODE_COORDS[i][1] for i in nodes],text=[NODE_NAMES[i] for i in nodes],mode="lines+markers",marker=dict(size=13,color="#16835b"),line=dict(width=4,color="#16835b"),name="Selected sequence"))
-    fig.update_layout(mapbox=dict(style="white-bg",center=dict(lat=-33.97,lon=18.55),zoom=9.6),height=490,margin=dict(l=0,r=0,t=0,b=0))
+    fig.add_trace(go.Scattermapbox(lat=[p[1] for p in line], lon=[p[0] for p in line], mode="lines", line=dict(width=5,color="#16835b"), name="Road geometry" if geometry else "Schematic connection", hoverinfo="skip"))
+    for i in range(len(NODE_COORDS)):
+        selected = i in nodes
+        positions = [str(j) for j,n in enumerate(nodes) if n == i]
+        label = (" / ".join(positions) + " · " if selected else "") + short[i]
+        fig.add_trace(go.Scattermapbox(lat=[NODE_COORDS[i][0]], lon=[NODE_COORDS[i][1]], text=[label], hovertext=[NODE_NAMES[i]], hoverinfo="text", mode="markers+text", textposition="top right" if i % 2 else "bottom left", textfont=dict(size=12,color="#17364e"), marker=dict(size=16 if selected else 9,color="#1764a0" if i==0 else "#16835b" if selected else "#64748b"), showlegend=False))
+    fig.update_layout(mapbox=dict(style="open-street-map" if external else "white-bg",center=dict(lat=-33.98,lon=18.55),zoom=10),height=600,margin=dict(l=0,r=0,t=0,b=0),showlegend=False)
     st.plotly_chart(fig,width="stretch")
-    st.caption("Tile-free geographic view; no external map service receives route coordinates.")
-    st.write(" → ".join(NODE_NAMES[i] for i in nodes))
-    st.write(f"{r.Operation} | {r.Distance_km:.2f} km estimated road distance | {r.Passenger_Demand} passenger movements")
+    if not geometry:
+        st.caption("Straight lines indicate stop order only. " + ("Road routing is currently unavailable." if external else "Online street mapping is disabled."))
+    else:
+        st.caption("Map © OpenStreetMap contributors; road geometry from OSRM. Original model distances and times remain unchanged.")
+    st.write(f"{r.Operation} · Stop sequence")
+    st.dataframe(pd.DataFrame({"Stop": range(len(nodes)), "Location": [NODE_NAMES[i] for i in nodes]}), hide_index=True, width="stretch")
 
 def impact_table():
     t=opt["Performance Comparison"].copy()
