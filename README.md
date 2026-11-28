@@ -55,3 +55,7 @@ The workbook may contain operational or student-related
 information. Do not publish it on a public repository
 or deploy the dashboard publicly without permission
 and an appropriate data privacy review.
+
+
+## 2026 extension
+Keep both Excel workbooks beside app.py. The eighth page covers selected MITS groups only. Run `streamlit run app.py`. Keep the repository private pending FHWS approval.

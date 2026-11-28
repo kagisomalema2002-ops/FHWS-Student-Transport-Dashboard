@@ -87,7 +87,7 @@ st.markdown("""
 
 
 st.title("CPUT FHWS Student Transport Dashboard")
-st.caption("Faculty of Health and Wellness Sciences | 2024–2025")
+st.caption("Faculty of Health and Wellness Sciences | 2024–2026")
 
 st.sidebar.header("Dashboard Navigation")
 
@@ -100,7 +100,8 @@ page = st.sidebar.radio(
         "Routes and Schedules",
         "Coordination Opportunities",
         "Project Findings",
-        "Data Explorer"
+        "Data Explorer",
+        "2026 Transport Optimisation"
     ]
 )
 
@@ -854,3 +855,57 @@ elif page == "Data Explorer":
         file_name=selected_dataset.replace(" ", "_") + ".csv",
         mime="text/csv"
     )
+
+elif page == "2026 Transport Optimisation":
+    st.header("2026 Transport Optimisation")
+    st.info("Planning scenario for 33 selected MITS groups only. Results are modelled, not actual trips or realised financial savings. Locations and service assumptions require FHWS confirmation.")
+    @st.cache_data
+    def load_optimisation():
+        return pd.read_excel("FHWS_2026_Optimisation_Results.xlsx", sheet_name=None)
+
+    opt = load_optimisation()
+    k = opt["Performance Indicators"].set_index("Indicator")["Value"]
+    a,b,c,d = st.columns(4)
+    a.metric("Projected distance saved", f"{k['Distance Saved (km)']:,.2f} km")
+    b.metric("Driving hours saved", f"{k['Driving Time Saved (hours)']:.2f}")
+    c.metric("Minimum physical fleet", f"{k['Minimum Physical Fleet']:.0f}")
+    d.metric("Demand coverage", f"{k['Passenger Demand Coverage (%)']:.0f}%")
+    tabs = st.tabs(["Scenario comparison", "Vehicle schedule", "Clinical stops", "Passenger service", "Fleet workload", "Assumptions and data"])
+    with tabs[0]:
+        scenarios = opt["Scenario Comparison"]
+        for metric,label in [("Vehicle_Allocations","Vehicle allocations"),("Distance_km","Distance (km)"),("Driving_Time_hours","Driving hours")]:
+            st.plotly_chart(px.bar(scenarios,x="Scenario",y=metric,color="Scenario",title=label,text_auto=".2f"),use_container_width=True)
+        st.dataframe(opt["Performance Comparison"],hide_index=True)
+        st.caption("The initial model fails service constraints; the service-aware scenario is the recommended planning option.")
+    with tabs[1]:
+        schedule = opt["Vehicle Schedule"].copy()
+        vehicles = st.multiselect("Vehicle", sorted(schedule.Assigned_Vehicle.unique()), default=sorted(schedule.Assigned_Vehicle.unique()))
+        operations = st.multiselect("Operation", sorted(schedule.Operation.unique()), default=sorted(schedule.Operation.unique()))
+        schedule = schedule[schedule.Assigned_Vehicle.isin(vehicles) & schedule.Operation.isin(operations)]
+        st.dataframe(schedule,hide_index=True)
+        st.download_button("Download filtered vehicle schedule",schedule.to_csv(index=False),"vehicle_schedule.csv","text/csv")
+    with tabs[2]:
+        stops = opt["Clinical Stop Schedule"]
+        sites = st.multiselect("Clinical site", sorted(stops.Clinical_Site.unique()),default=sorted(stops.Clinical_Site.unique()))
+        stops = stops[stops.Clinical_Site.isin(sites)]
+        st.dataframe(stops,hide_index=True)
+        st.download_button("Download filtered clinical stops",stops.to_csv(index=False),"clinical_stops.csv","text/csv")
+    with tabs[3]:
+        a,b,c = st.columns(3)
+        a.metric("Maximum additional travel",f"{k['Maximum Passenger Delay (min)']:.2f} min")
+        b.metric("Maximum collection waiting",f"{k['Maximum Collection Waiting (min)']:.2f} min")
+        c.metric("Service violations",int(k['Passenger Service Violations']))
+        st.caption("Modelled limit: 15 minutes for additional travel and collection waiting.")
+        st.dataframe(opt["Service Summary"],hide_index=True)
+        st.dataframe(opt["Passenger Service"],hide_index=True)
+    with tabs[4]:
+        fleet = opt["Fleet Workload"]
+        for metric in ["Operations","Total_Distance_km","Driving_Time_hours"]:
+            st.plotly_chart(px.bar(fleet,x="Assigned_Vehicle",y=metric,text_auto=".2f"),use_container_width=True)
+        st.dataframe(fleet,hide_index=True)
+        st.caption("Minimum fleet for the selected fixed schedule; workload balancing was not an optimisation objective.")
+    with tabs[5]:
+        st.dataframe(opt["Model Assumptions"],hide_index=True)
+        sheet = st.selectbox("Optimisation dataset",list(opt))
+        st.dataframe(opt[sheet],hide_index=True)
+        st.download_button("Download selected dataset",opt[sheet].to_csv(index=False),"optimisation_data.csv","text/csv")
