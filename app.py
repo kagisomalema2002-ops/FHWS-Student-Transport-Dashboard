@@ -100,6 +100,98 @@ def impact_table():
     t.columns=["Measure","Baseline","Final model","Reduction","Reduction (%)"]
     st.dataframe(t.style.format({c:"{:,.2f}" for c in t.columns[1:]}),hide_index=True,width="stretch")
 
+
+def diagnostic_analytics():
+    st.header("Transport diagnostics")
+    b = data["2024 Bookings"].copy()
+    departments = st.multiselect("Departments", sorted(b.Department_Clean.dropna().unique()), default=sorted(b.Department_Clean.dropna().unique()), key="diagnostic_depts")
+    b = b[b.Department_Clean.isin(departments)]
+    g = b.groupby("Department_Clean").agg(Bookings=("Total costs","size"), Recorded_cost=("Total costs","sum"), Corrected_units=("Units_Clean","sum")).reset_index()
+    g["Cost per booking"] = g.Recorded_cost / g.Bookings
+    g["Cost per corrected unit"] = g.Recorded_cost / g.Corrected_units.replace(0,float("nan"))
+    st.dataframe(g,hide_index=True,width="stretch")
+    if not b.empty:
+        st.plotly_chart(px.box(b,x="Department_Clean",y="Total costs",color="Department_Clean",points="all",labels={"Department_Clean":"Department","Total costs":"Recorded booking cost (R)"},title="Distribution of recorded booking costs"),width="stretch")
+    st.caption("Cost differences do not establish inefficiency: vehicle sizes, routes and service requirements differ.")
+    w=data["2025 Weekly Planning"].copy()
+    w=w[w.Department.isin(departments)]
+    if not w.empty:
+        st.plotly_chart(px.scatter(w,x="Bus_Capacity",y="Students_Clean",color="Department",hover_data=["Week","Route"],title="Listed student demand versus vehicle capacity",labels={"Bus_Capacity":"Listed capacity","Students_Clean":"Listed student entries"}),width="stretch")
+        st.plotly_chart(px.box(w,x="Department",y="Capacity_Utilisation_Pct",color="Department",points="all",title="Planned capacity utilisation (%)"),width="stretch")
+    st.caption("2025 planning records are not observed passenger loads.")
+
+
+def quality_analytics():
+    st.header("Data quality and reconciliation")
+    b=data["2024 Bookings"]; u=data["2024 Unresolved Bookings"]
+    a,c,d=st.columns(3)
+    a.metric("Unresolved bookings",len(u)); c.metric("Unresolved booking share",f"{len(u)/len(b):.2%}"); d.metric("Units with unresolved dates",f"{u.Units_Clean.sum()/b.Units_Clean.sum():.2%}")
+    collection={**data,**opt}
+    name=st.selectbox("Inspect dataset completeness",list(collection),key="quality_sheet")
+    frame=collection[name]
+    q=pd.DataFrame({"Field":frame.columns.astype(str),"Missing":frame.isna().sum().values,"Missing (%)":frame.isna().mean().values*100})
+    st.plotly_chart(px.bar(q[q.Missing>0].sort_values("Missing (%)"),x="Missing (%)",y="Field",orientation="h",title="Missing values by field"),width="stretch")
+    st.dataframe(q,hide_index=True,width="stretch")
+    st.caption("Missing fields may be structurally inapplicable, not necessarily errors.")
+    v=opt["Demand Validation"].copy(); v["Difference"]=v.Scheduled_Demand-v.Expected_Demand
+    a,c,d=st.columns(3); a.metric("Expected movements",int(v.Expected_Demand.sum())); c.metric("Scheduled movements",int(v.Scheduled_Demand.sum())); d.metric("Mismatched destination records",int((v.Difference!=0).sum()))
+    st.dataframe(v,hide_index=True,width="stretch")
+
+
+def occupancy_analytics():
+    st.subheader("Fleet occupancy by hour")
+    f=opt["Vehicle Schedule"].copy()
+    start=pd.to_datetime(f.Departure_DateTime); end=pd.to_datetime(f.Available_DateTime)
+    days=pd.date_range(start.min().normalize(),end.max().normalize(),freq="D")
+    day=pd.Timestamp(st.selectbox("Occupancy date",[d.date() for d in days],key="occupancy_day"))
+    vehicles=sorted(f.Assigned_Vehicle.unique()); values=[]
+    for vehicle in vehicles:
+        mask=f.Assigned_Vehicle.eq(vehicle); row=[]
+        for h in range(24):
+            lo=day+pd.Timedelta(hours=h); hi=lo+pd.Timedelta(hours=1)
+            intervals=sorted((max(a,lo),min(b,hi)) for a,b in zip(start[mask],end[mask]) if a<hi and b>lo)
+            merged=[]
+            for a,b in intervals:
+                if merged and a<=merged[-1][1]: merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
+                else: merged.append((a,b))
+            row.append(sum((b-a).total_seconds()/60 for a,b in merged))
+        values.append(row)
+    fig=go.Figure(go.Heatmap(z=values,x=[f"{h:02d}:00" for h in range(24)],y=vehicles,zmin=0,zmax=60,colorscale="Blues",colorbar=dict(title="Occupied min"),hovertemplate="%{y} · %{x}<br>%{z:.1f} occupied minutes<extra></extra>"))
+    fig.update_layout(height=280,margin=dict(l=10,r=10,t=10,b=10)); st.plotly_chart(fig,width="stretch")
+    st.caption("Minutes occupied per hour, including turnaround and overnight carryover. Zero indicates no modelled allocation, not confirmed real-world availability.")
+
+
+def sensitivity_analytics():
+    from itertools import permutations
+    st.subheader("Additional driving-time sensitivity")
+    v=opt["Demand Validation"]; v=v[v.Operation.eq("Drop-off")]
+    d=opt["Distance Matrix km"].iloc[:,1:].to_numpy(float); t=opt["Travel Time Matrix min"].iloc[:,1:].to_numpy(float)
+    results=[]
+    for limit in [0,5,10,15,20,30,40]:
+        km=0; allocations=0
+        for _,g in v.groupby("Group_ID"):
+            nodes=list(g.Node_ID.astype(int)); demand=g.Expected_Demand.sum()
+            candidates=[(sum(d[0,n]+d[n,0] for n in nodes),len(nodes))]
+            if demand<=7:
+                for order in permutations(nodes):
+                    elapsed=0; previous=0; feasible=True
+                    for n in order:
+                        elapsed+=t[previous,n]; previous=n
+                        if elapsed-t[0,n]>limit+1e-8: feasible=False
+                    if feasible:
+                        path=(0,)+order+(0,); candidates.append((sum(d[a,b] for a,b in zip(path,path[1:])),1))
+            cost,count=min(candidates); km+=cost; allocations+=count
+        results.append((limit,km,allocations))
+    r=pd.DataFrame(results,columns=["Delay limit (min)","Distance (km)","Allocations"])
+    r["Distance reduction (%)"]=100*(1-r["Distance (km)"]/r.iloc[0]["Distance (km)"])
+    choice=st.select_slider("Permitted additional driving time (minutes)",options=r["Delay limit (min)"].tolist(),value=15)
+    selected=r[r["Delay limit (min)"].eq(choice)].iloc[0]
+    a,b,c=st.columns(3); a.metric("Distance",f"{selected['Distance (km)']:,.2f} km"); b.metric("Allocations",int(selected.Allocations)); c.metric("Distance reduction",f"{selected['Distance reduction (%)']:.2f}%")
+    st.plotly_chart(px.line(r,x="Delay limit (min)",y="Distance (km)",markers=True),width="stretch")
+    st.dataframe(r,hide_index=True,width="stretch")
+    st.caption("Recomputed from exported road matrices and drop-off demand. Seven seats; driving-only delay constraint; excludes stop service, collection waiting and fleet scheduling. Not the final service-aware model.")
+
+
 # DASHBOARD DESIGN
 
 st.markdown("""
@@ -164,10 +256,10 @@ st.title("CPUT FHWS Student Transport Dashboard")
 st.caption("Faculty of Health and Wellness Sciences | 2024–2026")
 
 st.sidebar.header("Navigation")
-section = st.sidebar.radio("Section", ["Executive Overview", "Historical Transport Analysis", "Transport Optimisation", "Routes and Schedules", "Data Explorer", "About the Project"], label_visibility="collapsed")
+section = st.sidebar.radio("Section", ["Executive Overview", "Transport Analytics", "Transport Optimisation", "Routes and Schedules", "Data Quality and Explorer", "About the Project"], label_visibility="collapsed")
 page = section
-if section == "Historical Transport Analysis":
-    page = st.radio("Historical analysis", ["2024 Booking Analysis", "2025 Transport Planning", "Coordination Opportunities"], horizontal=True)
+if section == "Transport Analytics":
+    page = st.radio("Historical analysis", ["2024 Booking Analysis", "2025 Transport Planning", "Coordination Opportunities", "Transport diagnostics"], horizontal=True)
 elif section == "Executive Overview":
     page = st.radio("Overview", ["Executive Overview", "Project Findings"], horizontal=True, label_visibility="collapsed")
 elif section == "Transport Optimisation":
@@ -702,6 +794,7 @@ elif page == "Routes and Schedules":
             a.metric("Displayed allocations", len(schedule))
             b.metric("Passenger movements", int(schedule.Passenger_Demand.sum()))
             c.metric("Distance", f"{schedule.Distance_km.sum():,.2f} km")
+            occupancy_analytics()
             st.subheader("Vehicle occupancy timeline")
             if not schedule.empty:
                 timeline = schedule.copy()
@@ -941,7 +1034,12 @@ elif page == "Project Findings":
         mime="text/csv"
     )
 
-elif page == "Data Explorer":
+elif page == "Transport diagnostics":
+    diagnostic_analytics()
+
+elif page == "Data Quality and Explorer":
+    quality_analytics()
+    st.divider()
     st.header("Data Explorer")
 
     source = st.radio("Dataset collection", ["2024–2025", "2026 optimisation"], horizontal=True)
@@ -977,7 +1075,7 @@ elif page == "2026 Transport Optimisation":
     b.metric("Passenger movements", int(k['Passenger Movements']))
     c.metric("Scheduling conflicts", int(k['Scheduling Conflicts']))
     d.metric("Service violations", int(k['Passenger Service Violations']))
-    tabs = st.tabs(["Scenario comparison", "Passenger service", "Fleet workload", "Assumptions and data"])
+    tabs = st.tabs(["Scenario comparison", "Passenger service", "Fleet workload", "Assumptions and data", "Sensitivity analysis"])
     with tabs[0]:
         scenarios = opt["Scenario Comparison"]
         st.markdown("**Why the service-aware model is preferred**")
@@ -1005,6 +1103,9 @@ elif page == "2026 Transport Optimisation":
         selected_sites = st.multiselect("Passenger service sites", sorted(service.Clinical_Site.unique()), default=sorted(service.Clinical_Site.unique()))
         selected_ops = st.multiselect("Passenger service operation", sorted(service.Operation.unique()), default=sorted(service.Operation.unique()))
         service = service[service.Clinical_Site.isin(selected_sites) & service.Operation.isin(selected_ops)]
+        if not service.empty:
+            st.plotly_chart(px.box(service,x="Operation",y="Additional_Travel_Time_min",color="Operation",points="all",hover_data=["Clinical_Site","Passenger_Demand"],title="Additional travel time by destination record"),width="stretch")
+            st.plotly_chart(px.scatter(service,x="Direct_Travel_Time_min",y="Actual_Travel_Time_min",color="Operation",size="Passenger_Demand",hover_name="Clinical_Site",title="Direct versus modelled passenger travel time"),width="stretch")
         st.dataframe(service,hide_index=True)
         st.download_button("Download filtered passenger service", service.to_csv(index=False), "passenger_service.csv", "text/csv")
     with tabs[2]:
@@ -1015,6 +1116,8 @@ elif page == "2026 Transport Optimisation":
             st.plotly_chart(fig,width="stretch")
         st.dataframe(fleet,hide_index=True)
         st.caption("Minimum fleet for the selected fixed schedule; workload balancing was not an optimisation objective.")
+    with tabs[4]:
+        sensitivity_analytics()
     with tabs[3]:
         st.dataframe(opt["Model Assumptions"],hide_index=True)
         sheet = st.selectbox("Optimisation dataset",list(opt))
