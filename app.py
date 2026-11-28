@@ -5,6 +5,12 @@ import plotly.express as px
 import plotly.graph_objects as go
 import json
 
+DEPT_COLOURS = {"DEMS": "#1764A0", "MITS": "#68AFD6", "Nursing": "#17364E"}
+px.defaults.color_discrete_sequence = ["#1764A0", "#68AFD6", "#17364E", "#16835B", "#64748B", "#D97706"]
+px.defaults.color_discrete_map = DEPT_COLOURS
+px.defaults.template = "plotly_white"
+px.defaults.height = 330
+
 st.set_page_config(
     page_title="CPUT FHWS Student Transport Dashboard",
     page_icon="🚌",
@@ -125,22 +131,17 @@ st.markdown("""
 st.title("CPUT FHWS Student Transport Dashboard")
 st.caption("Faculty of Health and Wellness Sciences | 2024–2026")
 
-st.sidebar.header("Dashboard Navigation")
-
-page = st.sidebar.radio(
-    "Select a section",
-    [
-        "Executive Overview",
-        "2024 Booking Analysis",
-        "2025 Transport Planning",
-        "Routes and Schedules",
-        "Coordination Opportunities",
-        "Project Findings",
-        "Data Explorer",
-        "2026 Transport Optimisation",
-        "Methodology and Limitations"
-    ]
-)
+st.sidebar.header("Navigation")
+section = st.sidebar.radio("Section", ["Executive Overview", "Historical Transport Analysis", "Transport Optimisation", "Routes and Schedules", "Data Explorer", "About the Project"], label_visibility="collapsed")
+page = section
+if section == "Historical Transport Analysis":
+    page = st.radio("Historical analysis", ["2024 Booking Analysis", "2025 Transport Planning", "Coordination Opportunities"], horizontal=True)
+elif section == "Executive Overview":
+    page = st.radio("Overview", ["Executive Overview", "Project Findings"], horizontal=True, label_visibility="collapsed")
+elif section == "Transport Optimisation":
+    page = "2026 Transport Optimisation"
+elif section == "About the Project":
+    page = "Methodology and Limitations"
 
 st.sidebar.divider()
 st.sidebar.info(
@@ -221,47 +222,33 @@ elif page == "2024 Booking Analysis":
     )
 
     left, right = st.columns(2)
-
-    with left:
-        st.subheader("Recorded Booking Costs by Department")
-
-        fig_cost = px.bar(
-            department_summary,
-            x="Department_Clean",
-            y="Recorded_Cost",
-            color="Department_Clean",
-            labels={
-                "Department_Clean": "Department",
-                "Recorded_Cost": "Recorded Booking Cost (R)"
-            }
-        )
-
-        fig_cost.update_layout(showlegend=False)
-        st.plotly_chart(fig_cost, width="stretch")
-
-    with right:
-        st.subheader("Booking Records by Department")
-
-        fig_bookings = px.bar(
-            department_summary,
-            x="Department_Clean",
-            y="Booking_Records",
-            color="Department_Clean",
-            labels={
-                "Department_Clean": "Department",
-                "Booking_Records": "Booking Records"
-            }
-        )
-
-        fig_bookings.update_layout(showlegend=False)
-        st.plotly_chart(fig_bookings, width="stretch")
-
-    st.subheader("Department Summary")
-    st.dataframe(
-        department_summary,
-        width="stretch",
-        hide_index=True
-    )
+    total = department_summary.Recorded_Cost.sum()
+    department_summary["Cost_Share_Pct"] = 100 * department_summary.Recorded_Cost / total if total else 0
+    department_summary["Average_Cost_Per_Booking"] = department_summary.Recorded_Cost / department_summary.Booking_Records
+    department_summary["Cost_Per_Corrected_Unit"] = department_summary.Recorded_Cost / department_summary.Corrected_Units.where(department_summary.Corrected_Units > 0)
+    unresolved = data["2024 Unresolved Bookings"].groupby("Department_Clean").size()
+    department_summary["Unresolved_Bookings"] = department_summary.Department_Clean.map(unresolved).fillna(0).astype(int)
+    if department_summary.empty:
+        st.info("Select at least one department to display results.")
+    else:
+        with left:
+            st.subheader("Share of recorded booking costs")
+            fig = px.pie(department_summary, names="Department_Clean", values="Recorded_Cost", hole=.62, color="Department_Clean")
+            fig.update_traces(textinfo="percent", hovertemplate="%{label}<br>R %{value:,.2f}<br>%{percent}<extra></extra>")
+            fig.add_annotation(text=f"R {total:,.0f}", x=.5, y=.5, showarrow=False, font_size=17)
+            fig.update_layout(height=310, margin=dict(l=10,r=10,t=10,b=10), legend=dict(orientation="h", y=-.05))
+            st.plotly_chart(fig, width="stretch")
+        with right:
+            st.subheader("Booking activity by department")
+            fig = px.bar(department_summary.sort_values("Booking_Records"), x="Booking_Records", y="Department_Clean", color="Department_Clean", orientation="h", text="Booking_Records", labels={"Booking_Records":"Booking records", "Department_Clean":"Department"})
+            fig.update_traces(textposition="outside", cliponaxis=False)
+            fig.update_layout(showlegend=False, height=310, margin=dict(l=10,r=25,t=10,b=10), yaxis_title=None)
+            fig.update_xaxes(range=[0,department_summary.Booking_Records.max()*1.2])
+            st.plotly_chart(fig, width="stretch")
+    st.subheader("Departmental cost and activity comparison")
+    summary = department_summary.rename(columns={"Department_Clean":"Department", "Booking_Records":"Bookings", "Recorded_Cost":"Recorded cost (R)", "Corrected_Units":"Corrected units", "Cost_Share_Pct":"Cost share (%)", "Average_Cost_Per_Booking":"Cost per booking (R)", "Cost_Per_Corrected_Unit":"Cost per corrected unit (R)", "Unresolved_Bookings":"Unresolved bookings"})
+    st.dataframe(summary.style.format({"Recorded cost (R)":"{:,.2f}","Cost share (%)":"{:.1f}","Cost per booking (R)":"{:,.2f}","Cost per corrected unit (R)":"{:,.2f}"}, na_rep="—"), width="stretch", hide_index=True)
+    st.caption("Cost ratios describe recorded booking costs, not efficiency or actual expenditure. Routes, vehicle capacities and booking requirements differ.")
 
     st.subheader("Search Booking Records")
 
@@ -418,16 +405,17 @@ elif page == "2025 Transport Planning":
             .agg(Listed_Students=("Students_Clean", "sum"))
         )
 
+        weekly_summary = weekly_summary.sort_values("Week_Number")
         weekly_summary["Week_Label"] = (
             "Week " + weekly_summary["Week_Number"].astype(str)
         )
 
-        fig_weekly = px.bar(
+        fig_weekly = px.line(
             weekly_summary,
             x="Week_Label",
             y="Listed_Students",
             color="Department",
-            barmode="group",
+            markers=True,
             labels={
                 "Week_Label": "Planning Week",
                 "Listed_Students": "Listed Student Entries"
@@ -665,7 +653,45 @@ elif page == "Routes and Schedules":
         )
 
     else:
-        route_map()
+        route_tabs = st.tabs(["Route map", "Vehicle schedule", "Clinical stops"])
+        with route_tabs[0]:
+            route_map()
+        with route_tabs[1]:
+            schedule = opt["Vehicle Schedule"].copy()
+            vehicles = st.multiselect("Vehicle", sorted(schedule.Assigned_Vehicle.unique()), default=sorted(schedule.Assigned_Vehicle.unique()))
+            operations = st.multiselect("Operation", sorted(schedule.Operation.unique()), default=sorted(schedule.Operation.unique()))
+            schedule = schedule[schedule.Assigned_Vehicle.isin(vehicles) & schedule.Operation.isin(operations)]
+            dates = pd.to_datetime(schedule.Departure_DateTime).dt.date
+            available_dates = sorted(dates.dropna().unique())
+            selected_dates = st.multiselect("Departure date (optional)", available_dates)
+            if selected_dates:
+                schedule = schedule[dates.isin(selected_dates)]
+            a,b,c = st.columns(3)
+            a.metric("Displayed allocations", len(schedule))
+            b.metric("Passenger movements", int(schedule.Passenger_Demand.sum()))
+            c.metric("Distance", f"{schedule.Distance_km.sum():,.2f} km")
+            st.subheader("Vehicle occupancy timeline")
+            if not schedule.empty:
+                timeline = schedule.copy()
+                for col in ["Departure_DateTime","Return_DateTime","Available_DateTime"]:
+                    timeline[col] = pd.to_datetime(timeline[col])
+                day = st.selectbox("Timeline departure date",sorted(timeline.Departure_DateTime.dt.date.unique()),key="timeline_day")
+                timeline = timeline[timeline.Departure_DateTime.dt.date == day]
+                fig = px.timeline(timeline,x_start="Departure_DateTime",x_end="Available_DateTime",y="Assigned_Vehicle",color="Operation",hover_data=["Route_ID","Return_DateTime","Passenger_Demand"],labels={"Assigned_Vehicle":"Vehicle"})
+                fig.update_yaxes(autorange="reversed")
+                st.plotly_chart(fig,width="stretch")
+                st.caption("Occupancy includes driving, stop service and turnaround. Overnight allocations may extend into the next day. This view selects departures, not all overlapping operations.")
+            else:
+                st.info("No allocations match the selected filters.")
+            st.dataframe(schedule,hide_index=True)
+            st.download_button("Download filtered vehicle schedule",schedule.to_csv(index=False),"vehicle_schedule.csv","text/csv")
+        with route_tabs[2]:
+            stops = opt["Clinical Stop Schedule"]
+            sites = st.multiselect("Clinical site", sorted(stops.Clinical_Site.unique()),default=sorted(stops.Clinical_Site.unique()))
+            stops = stops[stops.Clinical_Site.isin(sites)]
+            st.dataframe(stops,hide_index=True)
+            st.download_button("Download filtered clinical stops",stops.to_csv(index=False),"clinical_stops.csv","text/csv")
+
 
     if selected_year != "2026":
         st.download_button(
@@ -919,7 +945,7 @@ elif page == "2026 Transport Optimisation":
     b.metric("Passenger movements", int(k['Passenger Movements']))
     c.metric("Scheduling conflicts", int(k['Scheduling Conflicts']))
     d.metric("Service violations", int(k['Passenger Service Violations']))
-    tabs = st.tabs(["Scenario comparison", "Vehicle schedule", "Clinical stops", "Passenger service", "Fleet workload", "Assumptions and data"])
+    tabs = st.tabs(["Scenario comparison", "Passenger service", "Fleet workload", "Assumptions and data"])
     with tabs[0]:
         scenarios = opt["Scenario Comparison"]
         st.markdown("**Why the service-aware model is preferred**")
@@ -937,41 +963,6 @@ elif page == "2026 Transport Optimisation":
         impact_table()
         st.caption("The initial model fails service constraints; the service-aware scenario is the recommended planning option.")
     with tabs[1]:
-        schedule = opt["Vehicle Schedule"].copy()
-        vehicles = st.multiselect("Vehicle", sorted(schedule.Assigned_Vehicle.unique()), default=sorted(schedule.Assigned_Vehicle.unique()))
-        operations = st.multiselect("Operation", sorted(schedule.Operation.unique()), default=sorted(schedule.Operation.unique()))
-        schedule = schedule[schedule.Assigned_Vehicle.isin(vehicles) & schedule.Operation.isin(operations)]
-        dates = pd.to_datetime(schedule.Departure_DateTime).dt.date
-        available_dates = sorted(dates.dropna().unique())
-        selected_dates = st.multiselect("Departure date (optional)", available_dates)
-        if selected_dates:
-            schedule = schedule[dates.isin(selected_dates)]
-        a,b,c = st.columns(3)
-        a.metric("Displayed allocations", len(schedule))
-        b.metric("Passenger movements", int(schedule.Passenger_Demand.sum()))
-        c.metric("Distance", f"{schedule.Distance_km.sum():,.2f} km")
-        st.subheader("Vehicle occupancy timeline")
-        if not schedule.empty:
-            timeline = schedule.copy()
-            for col in ["Departure_DateTime","Return_DateTime","Available_DateTime"]:
-                timeline[col] = pd.to_datetime(timeline[col])
-            day = st.selectbox("Timeline departure date",sorted(timeline.Departure_DateTime.dt.date.unique()),key="timeline_day")
-            timeline = timeline[timeline.Departure_DateTime.dt.date == day]
-            fig = px.timeline(timeline,x_start="Departure_DateTime",x_end="Available_DateTime",y="Assigned_Vehicle",color="Operation",hover_data=["Route_ID","Return_DateTime","Passenger_Demand"],labels={"Assigned_Vehicle":"Vehicle"})
-            fig.update_yaxes(autorange="reversed")
-            st.plotly_chart(fig,width="stretch")
-            st.caption("Occupancy includes driving, stop service and turnaround. Overnight allocations may extend into the next day. This view selects departures, not all overlapping operations.")
-        else:
-            st.info("No allocations match the selected filters.")
-        st.dataframe(schedule,hide_index=True)
-        st.download_button("Download filtered vehicle schedule",schedule.to_csv(index=False),"vehicle_schedule.csv","text/csv")
-    with tabs[2]:
-        stops = opt["Clinical Stop Schedule"]
-        sites = st.multiselect("Clinical site", sorted(stops.Clinical_Site.unique()),default=sorted(stops.Clinical_Site.unique()))
-        stops = stops[stops.Clinical_Site.isin(sites)]
-        st.dataframe(stops,hide_index=True)
-        st.download_button("Download filtered clinical stops",stops.to_csv(index=False),"clinical_stops.csv","text/csv")
-    with tabs[3]:
         a,b,c = st.columns(3)
         a.metric("Maximum additional travel",f"{k['Maximum Passenger Delay (min)']:.2f} min")
         b.metric("Maximum collection waiting",f"{k['Maximum Collection Waiting (min)']:.2f} min")
@@ -984,7 +975,7 @@ elif page == "2026 Transport Optimisation":
         service = service[service.Clinical_Site.isin(selected_sites) & service.Operation.isin(selected_ops)]
         st.dataframe(service,hide_index=True)
         st.download_button("Download filtered passenger service", service.to_csv(index=False), "passenger_service.csv", "text/csv")
-    with tabs[4]:
+    with tabs[2]:
         fleet = opt["Fleet Workload"]
         for metric,label in [("Operations","Vehicle allocations"),("Total_Distance_km","Distance (km)"),("Driving_Time_hours","Driving hours")]:
             fig = px.bar(fleet,x="Assigned_Vehicle",y=metric,title=label,labels={"Assigned_Vehicle":"Vehicle",metric:label},text_auto=".0f" if metric == "Operations" else ".2f")
@@ -992,7 +983,7 @@ elif page == "2026 Transport Optimisation":
             st.plotly_chart(fig,width="stretch")
         st.dataframe(fleet,hide_index=True)
         st.caption("Minimum fleet for the selected fixed schedule; workload balancing was not an optimisation objective.")
-    with tabs[5]:
+    with tabs[3]:
         st.dataframe(opt["Model Assumptions"],hide_index=True)
         sheet = st.selectbox("Optimisation dataset",list(opt))
         st.dataframe(opt[sheet],hide_index=True)
@@ -1000,7 +991,7 @@ elif page == "2026 Transport Optimisation":
 
 
 elif page == "Methodology and Limitations":
-    st.header("Methodology and Limitations")
+    st.header("About the Project")
     st.subheader("Data preparation and coordination")
     st.write("2024: standardised booking records, checked recorded costs and inferred dates, and screened overlapping routes. 2025: standardised weekly planning records and screened capacity-compatible coordination cases and DEMS location-shift groups.")
     st.subheader("2026 mathematical model")
