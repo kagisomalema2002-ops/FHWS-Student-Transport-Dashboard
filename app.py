@@ -2,6 +2,8 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
+import json
 
 st.set_page_config(
     page_title="CPUT FHWS Student Transport Dashboard",
@@ -25,6 +27,40 @@ def load_data():
 
 data = load_data()
 
+
+@st.cache_data
+def load_optimisation():
+    return pd.read_excel("FHWS_2026_Optimisation_Results.xlsx", sheet_name=None)
+
+opt = load_optimisation()
+k = opt["Performance Indicators"].set_index("Indicator")["Value"]
+
+# Geocoded model nodes from the original project location output.
+NODE_COORDS = [(-33.931838,18.6421452),(-33.9136613,18.6143021),(-34.0502418,18.6753814),(-33.9542466,18.4879348),(-33.9497748,18.4743603),(-33.9411697,18.4626165),(-33.9051098,18.4163086),(-33.9493346,18.5818222)]
+NODE_NAMES = list(opt["Distance Matrix km"].columns[1:])
+
+def route_map():
+    st.subheader("2026 modelled route map")
+    st.caption("Geocoded locations require FHWS confirmation. Lines connect stops in model order, not actual road geometry.")
+    routes = opt["Vehicle Schedule"]
+    vehicle = st.selectbox("Assigned vehicle", sorted(routes.Assigned_Vehicle.unique()), key="map_vehicle")
+    routes = routes[routes.Assigned_Vehicle == vehicle]
+    route = st.selectbox("Route allocation", routes.Route_ID.tolist(), key="map_route")
+    r = routes.loc[routes.Route_ID == route].iloc[0]
+    nodes = json.loads(r.Route_Nodes)
+    fig = go.Figure()
+    fig.add_trace(go.Scattermapbox(lat=[x[0] for x in NODE_COORDS], lon=[x[1] for x in NODE_COORDS], text=NODE_NAMES, mode="markers", marker=dict(size=11,color="#64748b"), name="Model locations"))
+    fig.add_trace(go.Scattermapbox(lat=[NODE_COORDS[i][0] for i in nodes],lon=[NODE_COORDS[i][1] for i in nodes],text=[NODE_NAMES[i] for i in nodes],mode="lines+markers",marker=dict(size=13,color="#16835b"),line=dict(width=4,color="#16835b"),name="Selected sequence"))
+    fig.update_layout(mapbox=dict(style="white-bg",center=dict(lat=-33.97,lon=18.55),zoom=9.6),height=490,margin=dict(l=0,r=0,t=0,b=0))
+    st.plotly_chart(fig,width="stretch")
+    st.caption("Tile-free geographic view; no external map service receives route coordinates.")
+    st.write(" → ".join(NODE_NAMES[i] for i in nodes))
+    st.write(f"{r.Operation} | {r.Distance_km:.2f} km estimated road distance | {r.Passenger_Demand} passenger movements")
+
+def impact_table():
+    t=opt["Performance Comparison"].copy()
+    t.columns=["Measure","Baseline","Final model","Reduction","Reduction (%)"]
+    st.dataframe(t.style.format({c:"{:,.2f}" for c in t.columns[1:]}),hide_index=True,width="stretch")
 
 # DASHBOARD DESIGN
 
@@ -94,14 +130,15 @@ st.sidebar.header("Dashboard Navigation")
 page = st.sidebar.radio(
     "Select a section",
     [
-        "Overview",
+        "Executive Overview",
         "2024 Booking Analysis",
         "2025 Transport Planning",
         "Routes and Schedules",
         "Coordination Opportunities",
         "Project Findings",
         "Data Explorer",
-        "2026 Transport Optimisation"
+        "2026 Transport Optimisation",
+        "Methodology and Limitations"
     ]
 )
 
@@ -112,27 +149,29 @@ st.sidebar.info(
     "These are not directly comparable measures of actual transport activity."
 )
 
-if page == "Overview":
-    st.header("Project Overview")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric("2024 Booking Records", len(data["2024 Bookings"]))
-    col2.metric("2025 Weekly Planning Records", len(data["2025 Weekly Planning"]))
-    col3.metric("Documented Findings", len(data["Project Findings"]))
-
-    st.subheader("Available Analysis Datasets")
-
-    dataset_summary = pd.DataFrame([
-        {
-            "Dataset": name,
-            "Records": len(df),
-            "Columns": len(df.columns)
-        }
-        for name, df in data.items()
-    ])
-
-    st.dataframe(dataset_summary, width="stretch", hide_index=True)
+if page == "Executive Overview":
+    st.header("Executive Overview")
+    st.info("Internal planning dashboard. Reporting periods and measures differ by year; figures are not directly comparable actual transport activity.")
+    st.subheader("2024 | Historical bookings")
+    a,b,c,d=st.columns(4)
+    a.metric("Recorded booking costs",f"R {data['2024 Bookings']['Total costs'].sum():,.0f}")
+    b.metric("Booking records",len(data['2024 Bookings']))
+    c.metric("Coordination cases",len(data['2024 Coordination']))
+    d.metric("Unresolved bookings",len(data['2024 Unresolved Bookings']))
+    st.subheader("2025 | Weekly planning")
+    a,b,c,d=st.columns(4)
+    a.metric("Weekly planning records",len(data['2025 Weekly Planning']))
+    b.metric("Listed student entries",int(data['2025 Weekly Planning'].Students_Clean.sum()))
+    c.metric("MITS coordination cases",len(data['2025 MITS Coordination']))
+    d.metric("DEMS coordination groups",len(data['2025 DEMS Coordination']))
+    st.subheader("2026 | Service-aware optimisation")
+    a,b,c,d=st.columns(4)
+    a.metric("Distance reduction",f"{k['Distance Reduction (%)']:.2f}%")
+    b.metric("Driving time reduction",f"{k['Driving Time Reduction (%)']:.2f}%")
+    c.metric("Allocation reduction",f"{k['Allocation Reduction (%)']:.2f}%")
+    d.metric("Demand coverage",f"{k['Passenger Demand Coverage (%)']:.0f}%")
+    impact_table()
+    st.caption("2026: 33 selected MITS groups only. Modelled reductions, not realised financial savings.")
 
 elif page == "2024 Booking Analysis":
     st.header("2024 Booking Analysis")
@@ -422,7 +461,7 @@ elif page == "Routes and Schedules":
 
     selected_year = st.radio(
         "Select Reporting Year",
-        ["2024", "2025"],
+        ["2024", "2025", "2026"],
         horizontal=True
     )
 
@@ -510,7 +549,7 @@ elif page == "Routes and Schedules":
             hide_index=True
         )
 
-    else:
+    elif selected_year == "2025":
 
         st.info(
             "The 2025 data represents weekly planning records. "
@@ -625,12 +664,16 @@ elif page == "Routes and Schedules":
             hide_index=True
         )
 
-    st.download_button(
-        "Download Filtered Route Records",
-        filtered.to_csv(index=False).encode("utf-8-sig"),
-        file_name=f"FHWS_{selected_year}_Routes.csv",
-        mime="text/csv"
-    )
+    else:
+        route_map()
+
+    if selected_year != "2026":
+        st.download_button(
+            "Download Filtered Route Records",
+            filtered.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"FHWS_{selected_year}_Routes.csv",
+            mime="text/csv"
+        )
 
 elif page == "Coordination Opportunities":
     st.header("Coordination Opportunities")
@@ -735,10 +778,15 @@ elif page == "Project Findings":
     st.header("Project Findings and Recommendations")
 
     findings = data["Project Findings"].copy()
+    extra = pd.DataFrame([
+        ["2026-01",2026,"MITS",f"Modelled distance reduction {k['Distance Reduction (%)']:.2f}% for 33 selected groups.","Validate locations and travel estimates before implementation.","Modelled; FHWS confirmation required"],
+        ["2026-02",2026,"MITS",f"Final schedule uses {int(k['Minimum Physical Fleet'])} vehicles with zero modelled scheduling conflicts.","Confirm fleet availability and fixed schedule assumptions.","Modelled; FHWS confirmation required"],
+        ["2026-03",2026,"MITS","Final model satisfies the selected passenger service limits.","Confirm shift arrival deadlines and service thresholds.","Modelled; FHWS confirmation required"]],columns=findings.columns)
+    findings = pd.concat([findings,extra],ignore_index=True)
     findings["Year"] = findings["Year"].astype(str)
 
     st.info(
-        "Findings are based on the available 2024 and 2025 records. "
+        "Findings cover 2024 and 2025 records and the selected 2026 model scenario. "
         "Recommendations identify actions requiring further verification."
     )
 
@@ -838,20 +886,22 @@ elif page == "Project Findings":
 elif page == "Data Explorer":
     st.header("Data Explorer")
 
+    source = st.radio("Dataset collection", ["2024–2025", "2026 optimisation"], horizontal=True)
+    collection = data if source == "2024–2025" else opt
     selected_dataset = st.selectbox(
         "Select dataset",
-        list(data.keys())
+        list(collection.keys())
     )
 
     st.dataframe(
-        data[selected_dataset],
+        collection[selected_dataset],
         width="stretch",
         hide_index=True
     )
 
     st.download_button(
         "Download selected dataset as CSV",
-        data[selected_dataset].to_csv(index=False).encode("utf-8-sig"),
+        collection[selected_dataset].to_csv(index=False).encode("utf-8-sig"),
         file_name=selected_dataset.replace(" ", "_") + ".csv",
         mime="text/csv"
     )
@@ -859,12 +909,6 @@ elif page == "Data Explorer":
 elif page == "2026 Transport Optimisation":
     st.header("2026 Transport Optimisation")
     st.info("Planning scenario for 33 selected MITS groups only. Results are modelled, not actual trips or realised financial savings. Locations and service assumptions require FHWS confirmation.")
-    @st.cache_data
-    def load_optimisation():
-        return pd.read_excel("FHWS_2026_Optimisation_Results.xlsx", sheet_name=None)
-
-    opt = load_optimisation()
-    k = opt["Performance Indicators"].set_index("Indicator")["Value"]
     a,b,c,d = st.columns(4)
     a.metric("Projected distance saved", f"{k['Distance Saved (km)']:,.2f} km", f"{k['Distance Reduction (%)']:.2f}% reduction")
     b.metric("Driving hours saved", f"{k['Driving Time Saved (hours)']:.2f} h", f"{k['Driving Time Reduction (%)']:.2f}% reduction")
@@ -890,7 +934,7 @@ elif page == "2026 Transport Optimisation":
             fig.update_traces(textposition="outside", cliponaxis=False)
             fig.update_yaxes(range=[0, scenarios[metric].max()*1.15])
             st.plotly_chart(fig, width="stretch")
-        st.dataframe(opt["Performance Comparison"],hide_index=True)
+        impact_table()
         st.caption("The initial model fails service constraints; the service-aware scenario is the recommended planning option.")
     with tabs[1]:
         schedule = opt["Vehicle Schedule"].copy()
@@ -906,6 +950,19 @@ elif page == "2026 Transport Optimisation":
         a.metric("Displayed allocations", len(schedule))
         b.metric("Passenger movements", int(schedule.Passenger_Demand.sum()))
         c.metric("Distance", f"{schedule.Distance_km.sum():,.2f} km")
+        st.subheader("Vehicle occupancy timeline")
+        if not schedule.empty:
+            timeline = schedule.copy()
+            for col in ["Departure_DateTime","Return_DateTime","Available_DateTime"]:
+                timeline[col] = pd.to_datetime(timeline[col])
+            day = st.selectbox("Timeline departure date",sorted(timeline.Departure_DateTime.dt.date.unique()),key="timeline_day")
+            timeline = timeline[timeline.Departure_DateTime.dt.date == day]
+            fig = px.timeline(timeline,x_start="Departure_DateTime",x_end="Available_DateTime",y="Assigned_Vehicle",color="Operation",hover_data=["Route_ID","Return_DateTime","Passenger_Demand"],labels={"Assigned_Vehicle":"Vehicle"})
+            fig.update_yaxes(autorange="reversed")
+            st.plotly_chart(fig,width="stretch")
+            st.caption("Occupancy includes driving, stop service and turnaround. Overnight allocations may extend into the next day. This view selects departures, not all overlapping operations.")
+        else:
+            st.info("No allocations match the selected filters.")
         st.dataframe(schedule,hide_index=True)
         st.download_button("Download filtered vehicle schedule",schedule.to_csv(index=False),"vehicle_schedule.csv","text/csv")
     with tabs[2]:
@@ -940,3 +997,17 @@ elif page == "2026 Transport Optimisation":
         sheet = st.selectbox("Optimisation dataset",list(opt))
         st.dataframe(opt[sheet],hide_index=True)
         st.download_button("Download selected dataset",opt[sheet].to_csv(index=False),"optimisation_data.csv","text/csv")
+
+
+elif page == "Methodology and Limitations":
+    st.header("Methodology and Limitations")
+    st.subheader("Data preparation and coordination")
+    st.write("2024: standardised booking records, checked recorded costs and inferred dates, and screened overlapping routes. 2025: standardised weekly planning records and screened capacity-compatible coordination cases and DEMS location-shift groups.")
+    st.subheader("2026 mathematical model")
+    st.write("For selected two-destination groups, compare separate and consolidated campus round trips. Choose feasible routes under capacity, additional travel and collection waiting constraints. Assign vehicles to fixed operation intervals including turnaround.")
+    st.latex(r"\min \sum_{i,j} d_{ij}x_{ij}")
+    st.caption("Distance objective within each selected group; not a claim of joint global fleet and routing optimality.")
+    st.dataframe(opt["Model Assumptions"],hide_index=True,width="stretch")
+    st.subheader("Implementation checks")
+    st.write("Confirm geocodes, actual fleet availability, shift arrival deadlines, traffic variability and service limits with FHWS. Nursing and DEMS are not included in the 2026 optimisation scenario. Recorded bookings are not confirmed payments or completed trips.")
+    st.warning("Restrict repository and application access to authorised users. Obtain FHWS approval before sharing operational data or downloadable records.")
