@@ -86,12 +86,13 @@ def route_map():
         positions = [str(j) for j,n in enumerate(nodes) if n == i]
         label = (" / ".join(positions) + " · " if selected else "") + short[i]
         fig.add_trace(go.Scattermapbox(lat=[NODE_COORDS[i][0]], lon=[NODE_COORDS[i][1]], text=[label], hovertext=[NODE_NAMES[i]], hoverinfo="text", mode="markers+text", textposition="top right" if i % 2 else "bottom left", textfont=dict(size=12,color="#17364e"), marker=dict(size=16 if selected else 9,color="#1764a0" if i==0 else "#16835b" if selected else "#64748b"), showlegend=False))
-    fig.update_layout(mapbox=dict(style="open-street-map" if external else "white-bg",center=dict(lat=-33.98,lon=18.55),zoom=10),height=600,margin=dict(l=0,r=0,t=0,b=0),showlegend=False)
+    fig.update_layout(mapbox=dict(style="open-street-map" if external else "white-bg",center=dict(lat=sum(NODE_COORDS[i][0] for i in set(nodes))/len(set(nodes)),lon=sum(NODE_COORDS[i][1] for i in set(nodes))/len(set(nodes))),zoom=10),height=600,margin=dict(l=0,r=0,t=0,b=0),showlegend=False)
     st.plotly_chart(fig,width="stretch")
     if not geometry:
         st.caption("Straight lines indicate stop order only. " + ("Road routing is currently unavailable." if external else "Online street mapping is disabled."))
     else:
         st.caption("Map © OpenStreetMap contributors; road geometry from OSRM. Original model distances and times remain unchanged.")
+    st.caption("Enable the online map above for street context if external map services are authorised. Hospital markers are geocoded estimates.")
     st.write(f"{r.Operation} · Stop sequence")
     st.dataframe(pd.DataFrame({"Stop": range(len(nodes)), "Location": [NODE_NAMES[i] for i in nodes]}), hide_index=True, width="stretch")
 
@@ -130,7 +131,10 @@ def quality_analytics():
     name=st.selectbox("Inspect dataset completeness",list(collection),key="quality_sheet")
     frame=collection[name]
     q=pd.DataFrame({"Field":frame.columns.astype(str),"Missing":frame.isna().sum().values,"Missing (%)":frame.isna().mean().values*100})
-    st.plotly_chart(px.bar(q[q.Missing>0].sort_values("Missing (%)"),x="Missing (%)",y="Field",orientation="h",title="Missing values by field"),width="stretch")
+    if q.Missing.gt(0).any():
+        st.plotly_chart(px.bar(q[q.Missing>0].sort_values("Missing (%)"),x="Missing (%)",y="Field",orientation="h",title="Missing values by field"),width="stretch")
+    else:
+        st.info("No null values detected in this dataset. This does not establish data accuracy.")
     st.dataframe(q,hide_index=True,width="stretch")
     st.caption("Missing fields may be structurally inapplicable, not necessarily errors.")
     v=opt["Demand Validation"].copy(); v["Difference"]=v.Scheduled_Demand-v.Expected_Demand
@@ -138,9 +142,12 @@ def quality_analytics():
     st.dataframe(v,hide_index=True,width="stretch")
 
 
-def occupancy_analytics():
+def occupancy_analytics(schedule=None):
     st.subheader("Fleet occupancy by hour")
-    f=opt["Vehicle Schedule"].copy()
+    f=opt["Vehicle Schedule"].copy() if schedule is None else schedule.copy()
+    if f.empty:
+        st.info("No allocations match the selected filters.")
+        return
     start=pd.to_datetime(f.Departure_DateTime); end=pd.to_datetime(f.Available_DateTime)
     days=pd.date_range(start.min().normalize(),end.max().normalize(),freq="D")
     day=pd.Timestamp(st.selectbox("Occupancy date",[d.date() for d in days],key="occupancy_day"))
@@ -158,7 +165,7 @@ def occupancy_analytics():
         values.append(row)
     fig=go.Figure(go.Heatmap(z=values,x=[f"{h:02d}:00" for h in range(24)],y=vehicles,zmin=0,zmax=60,colorscale="Blues",colorbar=dict(title="Occupied min"),hovertemplate="%{y} · %{x}<br>%{z:.1f} occupied minutes<extra></extra>"))
     fig.update_layout(height=280,margin=dict(l=10,r=10,t=10,b=10)); st.plotly_chart(fig,width="stretch")
-    st.caption("Minutes occupied per hour, including turnaround and overnight carryover. Zero indicates no modelled allocation, not confirmed real-world availability.")
+    st.caption("Minutes occupied per hour for displayed allocations, including turnaround and overnight carryover. Zero indicates no displayed modelled allocation, not confirmed real-world availability.")
 
 
 def sensitivity_analytics():
@@ -794,7 +801,7 @@ elif page == "Routes and Schedules":
             a.metric("Displayed allocations", len(schedule))
             b.metric("Passenger movements", int(schedule.Passenger_Demand.sum()))
             c.metric("Distance", f"{schedule.Distance_km.sum():,.2f} km")
-            occupancy_analytics()
+            occupancy_analytics(schedule)
             st.subheader("Vehicle occupancy timeline")
             if not schedule.empty:
                 timeline = schedule.copy()
@@ -1136,4 +1143,4 @@ elif page == "Methodology and Limitations":
     st.dataframe(opt["Model Assumptions"],hide_index=True,width="stretch")
     st.subheader("Implementation checks")
     st.write("Confirm geocodes, actual fleet availability, shift arrival deadlines, traffic variability and service limits with FHWS. Nursing and DEMS are not included in the 2026 optimisation scenario. Recorded bookings are not confirmed payments or completed trips.")
-    st.warning("Restrict repository and application access to authorised users. Obtain FHWS approval before sharing operational data or downloadable records.")
+    st.warning("Public demonstration: publish only data approved by FHWS and reviewed for confidentiality. Do not include identifiable student information or restricted operational records.")
