@@ -1,61 +1,40 @@
 # FHWS Student Transport Dashboard
 
-## Project Overview
+Decision-support dashboard for clinical placement transport planning at CPUT Faculty of Health and Wellness Sciences (FHWS).
 
-Interactive dashboard for analysing CPUT Faculty of
-Health and Wellness Sciences student transport data.
+## Dashboard sections
 
-The dashboard covers:
-- 2024 transport booking analysis
-- 2025 weekly transport planning
-- Routes and schedules
-- Potential coordination opportunities
-- Project findings
-- Interactive data exploration
+- Executive Overview and Project Findings
+- Transport Analytics: 2024 bookings, 2025 planning, coordination and diagnostics
+- Transport Optimisation: selected 2026 MITS groups, scenario comparison, passenger service, fleet workload and driving-only sensitivity
+- Routes and Schedules: route maps, schedules, clinical stops and fleet occupancy
+- Data Quality and Explorer: completeness, demand reconciliation and dataset exploration
+- About the Project: methodology, assumptions and limitations
 
-## Installation
+## Run locally
 
-Install the required Python libraries:
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
 
-    pip install -r requirements.txt
+Keep both analytical workbooks beside app.py:
 
-## Running the Dashboard
+- FHWS_Student_Transport_Dashboard_Data.xlsx
+- FHWS_2026_Optimisation_Results.xlsx
 
-Open a terminal in the project folder and run:
+## Interpretation
 
-    streamlit run app.py
+2024 recorded booking costs are not verified payments; corrected booking units are not confirmed trips. 2025 listed student entries are not unique students or observed attendance. Reporting periods and measures differ between years.
 
-The dashboard will open in your web browser.
+The 2026 service-aware model covers 33 selected MITS groups only. The baseline is a modelled separate-trip scenario, not observed operations. Reductions in allocations, distance and driving time are modelled, not realised savings. Fleet size applies to the selected fixed schedule. The sensitivity analysis covers drop-off driving delay only, not the full service-aware model. Geocodes, vehicle availability and service assumptions require FHWS confirmation.
 
-## Data
+Online street tiles and OSRM road geometry are optional and require permission to use external map services. The offline schematic shows stop order, not road geometry.
 
-The application reads:
+## Public demonstration and data governance
 
-FHWS_Student_Transport_Dashboard_Data.xlsx
+Publish only datasets approved by FHWS and reviewed for confidentiality. Do not publish identifiable student information or restricted operational records. Public repository files and downloadable dashboard datasets are accessible to visitors; hiding a dashboard control does not protect a public workbook. Publication approval must be confirmed separately.
 
-Keep this Excel file in the same folder as app.py.
+## Technology
 
-## Important Data Limitations
-
-2024 booking records are not verified completed trips.
-Recorded booking costs are not confirmed payments.
-Corrected booking units are estimates requiring verification.
-
-2025 weekly student totals represent summed listed
-entries, not unique students or confirmed attendance.
-
-Potential coordination opportunities are not confirmed
-operational changes or financial savings.
-
-2024 and 2025 records are not directly comparable.
-
-## Data Privacy
-
-The workbook may contain operational or student-related
-information. Do not publish it on a public repository
-or deploy the dashboard publicly without permission
-and an appropriate data privacy review.
-
-
-## 2026 extension
-Keep both Excel workbooks beside app.py. The eighth page covers selected MITS groups only. Run `streamlit run app.py`. Keep the repository private pending FHWS approval.
+Python, pandas, openpyxl, Plotly and Streamlit.
