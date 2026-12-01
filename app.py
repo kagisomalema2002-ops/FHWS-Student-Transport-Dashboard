@@ -1143,4 +1143,3 @@ elif page == "Methodology and Limitations":
     st.dataframe(opt["Model Assumptions"],hide_index=True,width="stretch")
     st.subheader("Implementation checks")
     st.write("Confirm geocodes, actual fleet availability, shift arrival deadlines, traffic variability and service limits with FHWS. Nursing and DEMS are not included in the 2026 optimisation scenario. Recorded bookings are not confirmed payments or completed trips.")
-    st.warning("Public demonstration: publish only data approved by FHWS and reviewed for confidentiality. Do not include identifiable student information or restricted operational records.")
