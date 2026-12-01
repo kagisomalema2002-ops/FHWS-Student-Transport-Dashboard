@@ -1088,15 +1088,39 @@ elif page == "2026 Transport Optimisation":
         st.markdown("**Why the service-aware model is preferred**")
         st.write("The initial model reduces allocations to 66 but does not meet all passenger service constraints. The final model uses 106 allocations to satisfy the modelled 15-minute additional travel and collection waiting limits while maintaining full demand coverage. The baseline represents separate modelled trips, not observed operations.")
         colours = {"Original Baseline": "#0066B3", "Initial Optimisation": "#94A3B8", "Service-Aware Optimisation": "#16835B"}
-        for metric,label in [("Vehicle_Allocations","Vehicle allocations"),("Distance_km","Distance (km)"),("Driving_Time_hours","Driving hours")]:
-            fig = px.bar(scenarios, x="Scenario", y=metric, color="Scenario", title=label,
-                         text_auto=".0f" if metric == "Vehicle_Allocations" else ".2f",
-                         labels={metric: label}, color_discrete_map=colours,
-                         category_orders={"Scenario": list(colours)})
-            fig.update_layout(showlegend=False, xaxis_title=None)
-            fig.update_traces(textposition="outside", cliponaxis=False)
-            fig.update_yaxes(range=[0, scenarios[metric].max()*1.15])
-            st.plotly_chart(fig, width="stretch")
+        from plotly.subplots import make_subplots
+        ordered = scenarios.set_index("Scenario").loc[list(colours)]
+        short_labels = ["Baseline", "Initial", "Final"]
+        panels = [("Vehicle_Allocations", "(a) Vehicle allocations", ",.0f"),
+                  ("Distance_km", "(b) Distance (km)", ",.2f"),
+                  ("Driving_Time_hours", "(c) Driving hours", ",.2f")]
+        fig = make_subplots(rows=1, cols=3, subplot_titles=[p[1] for p in panels],
+                            horizontal_spacing=0.10)
+        for col, (metric, label, fmt) in enumerate(panels, start=1):
+            values = ordered[metric].tolist()
+            fig.add_trace(go.Bar(x=short_labels, y=values,
+                                 marker_color=list(colours.values()),
+                                 text=[format(v, fmt) for v in values],
+                                 textposition="outside", cliponaxis=False,
+                                 customdata=list(colours),
+                                 hovertemplate="%{customdata}: %{text}<extra></extra>",
+                                 showlegend=False), row=1, col=col)
+            fig.update_yaxes(range=[0, max(values)*1.23], row=1, col=col,
+                             gridcolor="#E5E7EB", zeroline=False)
+            fig.update_xaxes(tickfont=dict(size=12), row=1, col=col)
+        for name, colour in colours.items():
+            fig.add_trace(go.Bar(x=[None], y=[None], name=name,
+                                 marker_color=colour, showlegend=True), row=1, col=1)
+        fig.update_layout(template="plotly_white", height=370,
+                          font=dict(family="Times New Roman, serif", size=14),
+                          margin=dict(l=55, r=30, t=55, b=85),
+                          legend=dict(orientation="h", x=0.5, xanchor="center",
+                                      y=-0.20, yanchor="top"),
+                          bargap=0.24)
+        st.plotly_chart(fig, width="stretch",
+                        config={"displaylogo": False, "toImageButtonOptions": {
+                            "format": "png", "filename": "FHWS_Final_Optimisation_Comparison",
+                            "width": 1200, "height": 400, "scale": 3}})
         impact_table()
         st.caption("The initial model fails service constraints; the service-aware scenario is the recommended planning option.")
     with tabs[1]:
