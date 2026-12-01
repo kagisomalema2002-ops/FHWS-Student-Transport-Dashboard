@@ -1129,6 +1129,34 @@ elif page == "2026 Transport Optimisation":
         b.metric("Maximum collection waiting",f"{k['Maximum Collection Waiting (min)']:.2f} min")
         c.metric("Service violations",int(k['Passenger Service Violations']))
         st.caption("Modelled limit: 15 minutes for additional travel and collection waiting.")
+
+        compliance_values = [float(k["Maximum Passenger Delay (min)"]),
+                             float(k["Maximum Collection Waiting (min)"])]
+        compliance = go.Figure(go.Bar(
+            x=["Additional travel time", "Collection waiting time"],
+            y=compliance_values,
+            marker_color=["#1764A0", "#16835B"],
+            text=[f"{v:.2f}" for v in compliance_values],
+            textposition="outside", cliponaxis=False,
+            hovertemplate="%{x}: %{y:.2f} min<extra></extra>"))
+        compliance.add_hline(y=15, line_dash="dash", line_color="#B91C1C",
+                             annotation_text="15-minute service limit",
+                             annotation_position="top right")
+        compliance.update_layout(
+            title="Passenger service compliance",
+            template="plotly_white", height=360,
+            font=dict(family="Times New Roman, serif", size=14),
+            margin=dict(l=65, r=35, t=65, b=55),
+            bargap=0.55, showlegend=False)
+        compliance.update_yaxes(title="Time (minutes)",
+                                range=[0, max(20, max(compliance_values)*1.25)],
+                                gridcolor="#E5E7EB")
+        st.plotly_chart(compliance, width="stretch",
+                        config={"displaylogo": False, "toImageButtonOptions": {
+                            "format": "png", "filename": "FHWS_Passenger_Service_Compliance",
+                            "width": 1000, "height": 450, "scale": 3}})
+        st.caption("Maximum times across the full final model; not affected by the filters below.")
+
         st.dataframe(opt["Service Summary"],hide_index=True)
         service = opt["Passenger Service"]
         selected_sites = st.multiselect("Passenger service sites", sorted(service.Clinical_Site.unique()), default=sorted(service.Clinical_Site.unique()))
