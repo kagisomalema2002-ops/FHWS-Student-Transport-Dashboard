@@ -1169,10 +1169,33 @@ elif page == "2026 Transport Optimisation":
         st.download_button("Download filtered passenger service", service.to_csv(index=False), "passenger_service.csv", "text/csv")
     with tabs[2]:
         fleet = opt["Fleet Workload"]
-        for metric,label in [("Operations","Vehicle allocations"),("Total_Distance_km","Distance (km)"),("Driving_Time_hours","Driving hours")]:
-            fig = px.bar(fleet,x="Assigned_Vehicle",y=metric,title=label,labels={"Assigned_Vehicle":"Vehicle",metric:label},text_auto=".0f" if metric == "Operations" else ".2f")
-            fig.update_traces(marker_color="#0066B3")
-            st.plotly_chart(fig,width="stretch")
+        from plotly.subplots import make_subplots
+        fleet_plot = fleet.sort_values("Assigned_Vehicle")
+        vehicles = fleet_plot["Assigned_Vehicle"].tolist()
+        vehicle_colours = ["#1764A0", "#68AFD6", "#17364E"]
+        panels = [("Operations", "(a) Vehicle allocations", ",.0f"),
+                  ("Total_Distance_km", "(b) Distance (km)", ",.2f"),
+                  ("Driving_Time_hours", "(c) Driving hours", ",.2f")]
+        fig = make_subplots(rows=3, cols=1, subplot_titles=[p[1] for p in panels],
+                            vertical_spacing=0.12)
+        for row, (metric, label, fmt) in enumerate(panels, start=1):
+            values = fleet_plot[metric].tolist()
+            fig.add_trace(go.Bar(y=vehicles, x=values, orientation="h",
+                                 marker_color=[vehicle_colours[i % len(vehicle_colours)] for i in range(len(vehicles))],
+                                 text=[format(v, fmt) for v in values],
+                                 textposition="outside", cliponaxis=False,
+                                 hovertemplate="%{y}: %{text}<extra></extra>",
+                                 showlegend=False), row=row, col=1)
+            fig.update_xaxes(range=[0, max(values)*1.25], gridcolor="#E5E7EB",
+                             row=row, col=1)
+            fig.update_yaxes(autorange="reversed", row=row, col=1)
+        fig.update_layout(template="plotly_white", height=610,
+                          font=dict(family="Times New Roman, serif", size=14),
+                          margin=dict(l=100, r=35, t=45, b=35), bargap=0.30)
+        st.plotly_chart(fig, width="stretch",
+                        config={"displaylogo": False, "toImageButtonOptions": {
+                            "format": "png", "filename": "FHWS_Final_Fleet_Workload",
+                            "width": 1000, "height": 650, "scale": 3}})
         st.dataframe(fleet,hide_index=True)
         st.caption("Minimum fleet for the selected fixed schedule; workload balancing was not an optimisation objective.")
     with tabs[4]:
