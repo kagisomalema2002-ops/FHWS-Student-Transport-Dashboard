@@ -13,7 +13,7 @@ px.defaults.height = 330
 
 st.set_page_config(
     page_title="CPUT FHWS Student Transport Dashboard",
-    page_icon="🚌",
+    page_icon=":material/blank:",
     layout="wide"
 )
 
